@@ -1,0 +1,97 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Money and time</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Budget">
+<meta name="claude:search" content="A weekly money and time budget tracker. Log earnings from jobs, see hourly gig hours left to hit a weekly target, fund yearly goals, and plan a 168-hour week. Editable lists with backup and restore.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef3f8;--card:#fff;--ink:#10243a;--mute:#566a80;--line:#cbd8e6;--court:#1f5fa8;--ball:#d6ee3c;--warn:#b3361b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0c1a2b;--card:#142740;--ink:#eef4fb;--mute:#9db1c8;--line:#2b4464;--court:#63a4ee;--warn:#ff8a70}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0c1a2b;--card:#142740;--ink:#eef4fb;--mute:#9db1c8;--line:#2b4464;--court:#63a4ee;--warn:#ff8a70}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Barlow,system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:12px 14px 90px}h2{font-size:1.15rem;margin:22px 0 8px}
+.big{font:700 4rem/1 'Barlow Condensed',sans-serif}.mute{color:var(--mute);font-size:.9rem}.warn{color:var(--warn);font-weight:600}
+.box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:8px 0}
+.bar{position:relative;height:14px;background:var(--line);border-radius:3px;margin:6px 0}.bar i{display:block;height:100%;background:var(--court);border-radius:3px}
+.bar b{position:absolute;top:-4px;bottom:-4px;width:3px;background:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:6px 0}label{flex:1 1 90px;font-size:.8rem;color:var(--mute)}label.wide{flex-basis:100%}
+input,select,textarea{width:100%;min-height:42px;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+button{min-height:42px;min-width:42px;font:600 .95rem Barlow,sans-serif;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 12px}
+button.go{background:var(--ball);color:#10243a;border-color:var(--ball)}:focus-visible{outline:3px solid var(--court)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
+nav button{flex:1;border:0;padding:4px}nav button[aria-current=true]{background:var(--court);color:var(--bg)}
+</style></head><body><main id="m"></main><nav id="n"></nav>
+<script>
+const KEY='money-time-v1';
+const seed=()=>({set:{weeksOff:8,rate:26,tax:0,theme:''},jobs:[],bills:[],goals:[],time:[],weeks:{}});
+let S=seed(),tab='Week',canSave=true,msg='';
+try{const r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){canSave=false}
+const save=()=>{try{if(canSave)localStorage.setItem(KEY,JSON.stringify(S))}catch(e){canSave=false}};
+const uid=()=>'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+S.jobs.concat(S.bills,S.goals,S.time).forEach(o=>o.id||(o.id=uid()));
+const monday=()=>{const d=new Date();d.setDate(d.getDate()-(d.getDay()+6)%7);return d.toLocaleDateString('en-CA')};
+const wk=()=>S.weeks[monday()]||(S.weeks[monday()]={earn:{},time:{},uberHours:0,extra:0,goals:0});
+const sum=(a,f)=>a.reduce((t,x)=>t+(+f(x)||0),0);
+const $=n=>'$'+Math.round(n).toLocaleString('en-US');
+const esc=v=>String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+const bar=(v,max,mark)=>`<div class="bar"><i style="width:${Math.min(100,max?v/max*100:0)}%"></i>${mark!=null?`<b style="left:${Math.min(100,mark/max*100)}%"></b>`:''}</div>`;
+const inp=(label,path,val,type='number',cls='')=>`<label class="${cls}">${label}<input data-k="${path}" type="${type}" ${type=='number'?'inputmode="decimal" step="any"':''} value="${esc(val)}"></label>`;
+const sel=(label,path,val,opts)=>`<label>${label}<select data-k="${path}">${opts.map(o=>`<option ${o==val?'selected':''}>${o}</option>`).join('')}</select></label>`;
+const btn=(t,act,cls='')=>`<button class="${cls}" data-a="${act}">${t}</button>`;
+const ctl=(list,i)=>`<div class="row">${btn('↑',`up|${list}|${i}`)}${btn('↓',`down|${list}|${i}`)}${btn('Delete',`del|${list}|${i}`)}</div>`;
+function calc(){const weeks=Math.max(1,52-S.set.weeksOff),keep=1-Math.min(60,Math.max(0,S.set.tax))/100;
+const bills=sum(S.bills,b=>b.monthly)*12,goals=sum(S.goals,g=>g.target);
+return{weeks,bills,goals,billsW:bills/weeks/keep,goalsW:goals/weeks/keep,target:(bills+goals)/weeks/keep}}
+const views={
+Week(c){const w=wk(),got=sum(S.jobs,j=>w.earn[j.id]),gap=Math.max(0,c.target-got),over=Math.max(0,got-c.target),need=S.set.rate>0?gap/S.set.rate:0;
+const work=sum(S.jobs,j=>j.type=='weekly'&&w.earn[j.id]!==0?j.hours:0)+(+w.uberHours||0)+need;
+const buffer=168-sum(S.time,t=>t.hours)-work;
+return`<div class="big">${$(gap)}</div><div>left of ${$(c.target)} this week (from ${monday()})</div>${bar(got,c.target,c.billsW)}<div class="mute">${$(got)} earned. The line marks bills covered at ${$(c.billsW)}.</div>
+<div class="box">${gap?`<div class="big">${need.toFixed(1)} h</div>of Uber left at $${S.set.rate}/hr`:`<b>Target hit. You can stop driving.</b><br>${$(over)} over, for extra debt payoff.`}
+<div class="row">${[22,25,26,27,32].map(r=>btn('$'+r,'rate|'+r,r==S.set.rate?'go':'')).join('')}</div>${inp('Custom rate','set.rate',S.set.rate)}</div>
+<div class="${buffer<12?'warn':'mute'}">Rest and buffer: about ${Math.round(buffer)} h${buffer<12?'. Too tight: bank personal time or drive peak hours.':''}</div>
+<h2>Log earnings</h2>${S.jobs.map(j=>`<div class="row">${inp(esc(j.name),'w.earn.'+j.id,w.earn[j.id]??'')}${j.type=='weekly'?btn('Full '+$(j.amt),'full|'+j.id):''}${j.id=='tc'?btn('$600','part'):''}</div>`).join('')}
+<div class="row">${inp('Uber online hours','w.uberHours',w.uberHours)}${inp('Extra debt paid','w.extra',w.extra)}</div>
+<h2>Time this week</h2>${S.time.filter(t=>t.track=='yes').map(t=>`<div class="box">${esc(t.name)}: <b>${w.time[t.id]||0}</b> of ${t.hours} h${bar(w.time[t.id]||0,t.hours)}<div class="row">${btn('+0.5 h',`time|${t.id}|0.5`)}${btn('+1 h',`time|${t.id}|1`,'go')}${btn('−0.5 h',`time|${t.id}|-0.5`)}</div></div>`).join('')}
+<h2>Past weeks</h2>${Object.keys(S.weeks).filter(k=>k!=monday()).sort().reverse().slice(0,8).map(k=>{const p=S.weeks[k];return`<div class="mute">${k}: ${$(sum(Object.values(p.earn),x=>x))} earned, ${$(p.goals)} to goals, ${$(p.extra)} extra debt</div>`}).join('')||'<div class="mute">This is your first week.</div>'}`},
+Goals(c){const w=c.goalsW,left=g=>Math.max(0,g.target-g.saved);
+return`<div class="big">${$(sum(S.goals,g=>g.saved))}</div>saved of ${$(c.goals)}
+<div class="box">Suggested split of ${$(w)} a week${[['Sprint',.6],['Rolling',.2],['Future',.2]].map(([b,p])=>{const a=S.goals.filter(g=>g.bucket==b&&left(g));return`<div><b>${b} ${$(w*p)}</b>: ${a.length?esc(b=='Sprint'?a[0].name:a.map(g=>g.name).join(', ')):'all funded, move this money up'}</div>`}).join('')}</div>
+${S.goals.map((g,i)=>{const d=g.date?Math.max(1,Math.ceil((new Date(g.date)-Date.now())/6048e5)):0;return`<div class="box"><b>${esc(g.name)}</b> ${$(g.saved)} of ${$(g.target)}${bar(g.saved,g.target)}${d?`<div class="mute">${$(left(g)/d)} a week or ${$(left(g)/d*52/12)} a month to make ${g.date}</div>`:''}
+<div class="row">${[25,50,100].map(n=>btn('+$'+n,`add|${i}|${n}`,'go')).join('')}${btn('−$25',`add|${i}|-25`)}</div>
+<details data-d="${g.id}"><summary>Edit</summary><div class="row">${inp('Name',`goals.${i}.name`,g.name,'text','wide')}${inp('Target',`goals.${i}.target`,g.target)}${inp('Saved',`goals.${i}.saved`,g.saved)}${inp('Target date',`goals.${i}.date`,g.date,'date')}${sel('Type',`goals.${i}.kind`,g.kind,['One-time','Ongoing','Milestone','Seasonal'])}${sel('Bucket',`goals.${i}.bucket`,g.bucket,['Sprint','Rolling','Future'])}</div>${ctl('goals',i)}</details></div>`}).join('')}${btn('Add goal','new|goals','go')}`},
+Bills(c){return`<div class="big">${$(c.bills/12)}</div>a month, ${$(c.bills)} a year, ${$(c.billsW)} per working week
+<div class="mute">${['Must-pay','Safety net','Flexible'].map(t=>`${t} ${$(sum(S.bills.filter(b=>b.tier==t),b=>b.monthly))}`).join(', ')}</div>
+${S.bills.map((b,i)=>`<div class="box"><div class="row">${inp('Bill',`bills.${i}.name`,b.name,'text','wide')}${inp('Monthly',`bills.${i}.monthly`,b.monthly)}${sel('Tier',`bills.${i}.tier`,b.tier,['Must-pay','Safety net','Flexible'])}</div>${ctl('bills',i)}</div>`).join('')}${btn('Add bill','new|bills','go')}`},
+Time(){const used=sum(S.time,t=>t.hours);return`<div class="big">${168-used} h</div>for work and rest after ${used} protected hours
+${S.time.map((t,i)=>`<div class="box"><div class="row">${inp('Block',`time.${i}.name`,t.name,'text','wide')}${inp('Hours a week',`time.${i}.hours`,t.hours)}${sel('Track weekly',`time.${i}.track`,t.track,['yes','no'])}</div>${ctl('time',i)}</div>`).join('')}${btn('Add time block','new|time','go')}`},
+Setup(c){return`<h2>Jobs and income</h2>${S.jobs.map((j,i)=>`<div class="box"><div class="row">${inp('Name',`jobs.${i}.name`,j.name,'text','wide')}${sel('Pay',`jobs.${i}.type`,j.type,['weekly','hourly'])}${inp('Usual pay ($)',`jobs.${i}.amt`,j.amt)}${inp('Hours a week',`jobs.${i}.hours`,j.hours)}</div>${ctl('jobs',i)}</div>`).join('')}${btn('Add job','new|jobs','go')}
+<h2>Settings</h2><div class="row">${inp('Weeks off a year','set.weeksOff',S.set.weeksOff)}${inp('Tax set-aside %','set.tax',S.set.tax)}</div><div class="mute">${c.weeks} working weeks. Weekly target ${$(c.target)}.</div>
+<div class="row">${btn('Light or dark','theme')}</div>
+<h2>Backup</h2><textarea id="bk" rows="5" aria-label="Backup text" placeholder="Paste a backup here to restore"></textarea><div class="row">${btn('Copy backup','export','go')}${btn('Restore pasted backup','import')}</div>`}};
+function draw(){const open=[...document.querySelectorAll('details[open]')].map(d=>d.dataset.d),f=document.activeElement?.dataset?.k;
+document.documentElement.dataset.theme=S.set.theme;
+m.innerHTML=(canSave?'':'<p class="warn">Saving is unavailable here. Copy a backup before closing.</p>')+(msg?`<p class="warn" role="status">${msg}</p>`:'')+views[tab](calc());
+open.forEach(id=>{const d=m.querySelector(`[data-d="${id}"]`);if(d)d.open=true});
+if(f)m.querySelector(`[data-k="${f}"]`)?.focus({preventScroll:true});
+n.innerHTML=Object.keys(views).map(t=>`<button data-a="tab|${t}" aria-current="${t==tab}">${t}</button>`).join('')}
+m.addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;const p=k.split('.');let o=p[0]=='w'?wk():S;if(p[0]=='w')p.shift();const last=p.pop();p.forEach(x=>o=o[x]);
+o[last]=e.target.type=='number'?(e.target.value===''?'':+e.target.value):e.target.value;save();setTimeout(draw)});
+document.addEventListener('click',e=>{const a=e.target.dataset?.a;if(!a)return;const[act,x,y]=a.split('|'),w=wk(),pending=msg;msg='';
+if(act=='tab'){tab=x;scrollTo(0,0)}
+if(act=='rate')S.set.rate=+x;
+if(act=='full')w.earn[x]=S.jobs.find(j=>j.id==x).amt;
+if(act=='part')w.earn.tc=600;
+if(act=='time')w.time[x]=Math.max(0,(w.time[x]||0)+ +y);
+if(act=='add'){const g=S.goals[x],n=Math.max(-g.saved,+y);g.saved=+g.saved+n;w.goals+=n}
+if(act=='up'||act=='down'){const l=S[x],i=+y,j=i+(act=='up'?-1:1);if(l[j])[l[i],l[j]]=[l[j],l[i]]}
+if(act=='del'){if(pending=='Tap Delete again to confirm: '+a)S[x].splice(+y,1);else msg='Tap Delete again to confirm: '+a}
+if(act=='new')S[x].push({id:uid(),...{goals:{name:'New goal',target:500,saved:0,date:'',kind:'Ongoing',bucket:'Rolling'},bills:{name:'New bill',monthly:0,tier:'Flexible'},time:{name:'New habit',hours:3,track:'yes'},jobs:{name:'New job',type:'weekly',amt:0,hours:0}}[x]});
+if(act=='theme')S.set.theme=(S.set.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))=='dark'?'light':'dark';
+if(act=='export'){const t=JSON.stringify(S),b=document.getElementById('bk');b.value=t;b.select();const done=s=>e.target.textContent=s;try{navigator.clipboard.writeText(t).then(()=>done('Copied'),()=>done('Select and copy the text'))}catch(_){done('Select and copy the text')}return}
+if(act=='import'){try{const d=JSON.parse(document.getElementById('bk').value);if(!d.set||!['jobs','bills','goals','time'].every(k=>Array.isArray(d[k]))||!d.weeks)throw 0;S=d;canSave=true;msg='Backup restored.'}catch(_){msg='That text is not a complete backup. Paste the whole thing.'}}
+if(msg.startsWith('Tap Delete')){const at=scrollY;save();draw();const t=m.querySelector(`[data-a="${a}"]`);if(t){t.textContent='Confirm delete';t.classList.add('go')}m.querySelector('[role=status]')?.remove();scrollTo(0,at);return}
+save();draw()});
+if(!S.jobs.length&&!S.bills.length){tab='Setup';msg='Paste your backup text in the box at the bottom, then tap Restore.'}
+draw();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
