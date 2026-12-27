@@ -20,6 +20,23 @@ button{min-height:42px;min-width:42px;font:600 .95rem Barlow,sans-serif;backgrou
 button.go{background:var(--ball);color:#10243a;border-color:var(--ball)}:focus-visible{outline:3px solid var(--court)}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
 nav button{flex:1;border:0;padding:4px}nav button[aria-current=true]{background:var(--court);color:var(--bg)}
+.mnav{display:flex;gap:8px;align-items:center;margin:4px 0}.mnav h2{flex:1;margin:0;text-align:center;font-size:1.3rem}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.kpi{background:var(--bg);border-radius:8px;padding:6px 8px}.kpi b{display:block;font:700 1.6rem/1.1 'Barlow Condensed',sans-serif}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin:6px 0}.cal .dow{text-align:center;font-size:.72rem;color:var(--mute);font-weight:600}
+.cal button.day{min-width:0;min-height:66px;padding:2px;display:flex;flex-direction:column;align-items:stretch;gap:1px;overflow:hidden;font-weight:400;border-radius:6px}
+.cal .dn{font-size:.78rem;font-weight:600;text-align:left;padding-left:2px;line-height:1.2}
+.cal .out{opacity:.4}.cal .today{border:2px solid var(--court)}.cal .sel{background:var(--ball);color:#10243a;border-color:#10243a}
+.pill{display:block;font-size:.6rem;line-height:1.3;border-radius:3px;padding:0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.pill.w{background:var(--court);color:#fff}.pill.w.plan{background:transparent;color:var(--court);box-shadow:inset 0 0 0 1px var(--court)}.sel .pill.w.plan{color:#1f5fa8;box-shadow:inset 0 0 0 1px #1f5fa8}
+.pill.p{background:#1f8a4c;color:#fff}.pill.p.proj{background:transparent;color:#1f8a4c;box-shadow:inset 0 0 0 1px #1f8a4c}.sel .pill.p.proj{color:#146c39;box-shadow:inset 0 0 0 1px #146c39}
+.pill.more{color:var(--mute);font-size:.6rem}
+.legend{display:flex;flex-wrap:wrap;gap:6px;font-size:.72rem;color:var(--mute)}.legend .pill{display:inline-block;font-size:.68rem}
+.ent{border-top:1px solid var(--line);padding:8px 0}.ent:first-of-type{border-top:0}.tag{display:inline-block;font-size:.72rem;border-radius:4px;padding:0 6px;font-weight:600}
+.tag.w{background:var(--court);color:#fff}.tag.p{background:#1f8a4c;color:#fff}
+.seg{display:flex;gap:6px;margin:6px 0}.seg button{flex:1}.seg button[aria-pressed=true]{background:var(--court);color:var(--bg);border-color:var(--court)}
+.chk{display:flex;align-items:center;gap:8px;flex-basis:100%;font-size:.9rem;color:var(--ink)}.chk input{width:22px;min-height:22px;flex:none}
+.ok{color:#1f8a4c;font-weight:600}details.how summary{cursor:pointer;color:var(--mute);font-size:.9rem}
+nav button{font-size:.86rem;padding:6px 1px}
 </style></head><body><main id="m"></main><nav id="n"></nav>
 <script>
 const KEY='money-time-v1';
@@ -30,6 +47,101 @@ const save=()=>{try{if(canSave)localStorage.setItem(KEY,JSON.stringify(S))}catch
 const uid=()=>'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 S.jobs.concat(S.bills,S.goals,S.time).forEach(o=>o.id||(o.id=uid()));
 S.bills.forEach(b=>{if(b.paid==null)b.paid=0});
+// ---- Month calendar ----
+const isoOf=d=>d.toLocaleDateString('en-CA');
+const todayISO=()=>isoOf(new Date());
+const ymOf=s=>s.slice(0,7);
+const mondayOf=s=>{const d=new Date(s+'T12:00:00');d.setDate(d.getDate()-(d.getDay()+6)%7);return isoOf(d)};
+const fmtDay=(s,o)=>new Date(s+'T12:00:00').toLocaleDateString('en-US',o);
+const num=v=>{const n=parseFloat(v);return isFinite(n)?Math.round(Math.max(0,n)*100)/100:0};
+const jobOf=e=>S.jobs.find(j=>j.id===e.job);
+const isUber=e=>{const j=jobOf(e);return e.job=='uber'||!!(j&&/uber/i.test(j.name))};
+const jobName=e=>{if(e.job=='custom')return e.label||'Other';const j=jobOf(e);return j?j.name:(e.label||'Income')};
+const cellAmt=n=>{const v=Math.round(+n||0);return v>=10000?(Math.round(v/100)/10)+'k':String(v)};
+const shortName=e=>{const n=jobName(e);if(/tennis/i.test(n))return 'TC';if(/uber/i.test(n))return 'Uber';return n.length>6?n.slice(0,5)+'…':n};
+const findCal=id=>S.cal.find(e=>e.id===id);
+const linkedPay=w=>w&&w.kind=='work'&&w.payId?S.cal.find(p=>p.id===w.payId&&p.kind=='pay'):null;
+const linkedWork=p=>p&&p.kind=='pay'&&p.workId?S.cal.find(w=>w.id===p.workId&&w.kind=='work'):null;
+function normCal(){if(!Array.isArray(S.cal))S.cal=[];if(!S.weeks||typeof S.weeks!='object')S.weeks={};
+S.cal=S.cal.filter(e=>e&&typeof e=='object'&&(e.kind=='work'||e.kind=='pay')&&/^\d{4}-\d{2}-\d{2}$/.test(e.date||''));
+S.cal.forEach(e=>{e.id||(e.id=uid());e.amount=num(e.amount);if(e.kind=='work'){if(e.status!='worked')e.status='planned'}else if(e.status!='received')e.status='projected'});
+S.cal.forEach(e=>{if(e.kind=='work'&&e.payId&&!linkedPay(e))e.payId='';if(e.kind=='pay'&&e.workId&&!linkedWork(e))e.workId=''})}
+// Week sync: each synced entry records exactly what it added (e.sync={wk,job,amt,hrs}); unsync subtracts exactly that.
+function unsyncAll(){S.cal.forEach(e=>{const s=e.sync;if(!s)return;const w=S.weeks[s.wk];if(w){if(s.job&&w.earn)w.earn[s.job]=Math.max(0,round2((+w.earn[s.job]||0)-s.amt));if(s.hrs)w.uberHours=Math.max(0,round2((+w.uberHours||0)-s.hrs))}delete e.sync})}
+function resync(){unsyncAll();S.cal.forEach(e=>{
+const counts=e.kind=='pay'?e.status=='received':(e.status=='worked'&&!linkedPay(e));
+if(!counts||e.week===false)return;
+const job=jobOf(e)?e.job:null,hrs=e.kind=='work'&&isUber(e)?num(e.hours):0;
+if(!job&&!hrs)return;
+const k=mondayOf(e.date),w=S.weeks[k]||(S.weeks[k]={earn:{},time:{},uberHours:0,extra:0,goals:0});w.earn=w.earn||{};
+if(job)w.earn[job]=round2((+w.earn[job]||0)+e.amount);if(hrs)w.uberHours=round2((+w.uberHours||0)+hrs);
+e.sync={wk:k,job,amt:job?e.amount:0,hrs}})}
+normCal();save();
+let mMonth=ymOf(todayISO()),mSel=todayISO(),mForm='work',mEdit=null,cDraft=null,mScroll=false;
+const blankDraft=()=>({job:S.jobs[0]?.id||'custom',label:'',amount:'',hours:'',status:'',payDate:'',date:mSel,week:true});
+function monthStats(ym){const inM=e=>ymOf(e.date)==ym;const pays=S.cal.filter(e=>e.kind=='pay'&&inM(e)),works=S.cal.filter(e=>e.kind=='work'&&inM(e));
+const solo=works.filter(w=>!linkedPay(w));
+const income=sum(pays,p=>p.amount)+sum(solo,w=>w.amount);
+const received=sum(pays.filter(p=>p.status=='received'),p=>p.amount)+sum(solo.filter(w=>w.status=='worked'),w=>w.amount);
+return{income,received,sched:sum(works,w=>w.amount),worked:sum(works.filter(w=>w.status=='worked'),w=>w.amount),payTot:sum(pays,p=>p.amount),payRec:sum(pays.filter(p=>p.status=='received'),p=>p.amount)}}
+function srcSel(d){const known=S.jobs.some(j=>j.id==d.job);const opts=S.jobs.map(j=>`<option value="${esc(j.id)}" ${d.job==j.id?'selected':''}>${esc(j.name)}</option>`).join('')+`<option value="custom" ${!known?'selected':''}>Other (type a name)</option>`;
+return`<label class="wide">Source<select data-c="job">${opts}</select></label>`}
+function statusSel(d,kind){const o=kind=='work'?[['planned','Planned'],['worked','Worked']]:[['projected','Projected'],['received','Received']];const cur=d.status||o[0][0];
+return`<label>Status<select data-c="status">${o.map(([v,t])=>`<option value="${v}" ${cur==v?'selected':''}>${t}</option>`).join('')}</select></label>`}
+const cInp=(label,f,val,type='number',cls='')=>`<label class="${cls}">${label}<input data-c="${f}" type="${type}" ${type=='number'?'inputmode="decimal" step="any" min="0"':''} value="${esc(val??'')}"></label>`;
+function dayEditor(){const d=cDraft||(cDraft=blankDraft());const ents=S.cal.filter(e=>e.date==mSel).sort((a,b)=>a.kind<b.kind?-1:1);
+const ed=mEdit?findCal(mEdit):null;if(mEdit&&!ed)mEdit=null;const kind=ed?ed.kind:mForm;
+const list=ents.map(e=>{const isW=e.kind=='work',lp=isW?linkedPay(e):null,lw=!isW?linkedWork(e):null;
+const st=isW?(e.status=='worked'?'Worked':'Planned'):(e.status=='received'?'Received':'Projected');
+const link=lp?` · paid ${fmtDay(lp.date,{month:'short',day:'numeric'})}`:lw?` · for shift on ${fmtDay(lw.date,{month:'short',day:'numeric'})}`:'';
+const wkNote=e.sync?` · counted in Week of ${fmtDay(e.sync.wk,{month:'short',day:'numeric'})}`:(e.week===false?' · not counted in Week':'');
+const done=isW?e.status=='worked':e.status=='received';
+return`<div class="ent"><span class="tag ${isW?'w':'p'}">${isW?'Shift':'Payday'}</span> <b>${esc(jobName(e))}</b> ${$(e.amount)}${isW&&num(e.hours)?` <span class="mute">· ${num(e.hours)} h</span>`:''}
+<div class="mute">${st}${link}${wkNote}</div><div class="row">${btn(done?(isW?'Mark planned':'Mark projected'):(isW?'Mark worked':'Mark received'),`ctog|${e.id}`,done?'':'go')}${btn('Edit',`cedit|${e.id}`)}${btn('Delete',`cdel|${e.id}`)}</div></div>`}).join('')||'<div class="mute">Nothing on this day yet.</div>';
+const sj=jobOf(d),showHours=kind=='work'&&(isUber(d)||sj?.type=='hourly');
+const lp=ed&&ed.kind=='work'?linkedPay(ed):null;
+const form=`${ed?`<div class="mute">Editing ${kind=='work'?'work shift':'payday'}</div>`:`<div class="seg"><button data-a="cform|work" aria-pressed="${mForm=='work'}">Work shift</button><button data-a="cform|pay" aria-pressed="${mForm=='pay'}">Payday</button></div>`}
+<div class="row">${srcSel(d)}${!S.jobs.some(j=>j.id==d.job)?cInp('Name','label',d.label,'text'):''}${cInp('Amount ($)','amount',d.amount)}${showHours?cInp('Hours (optional)','hours',d.hours):''}${statusSel(d,kind)}${ed?cInp('Date','date',d.date,'date'):''}
+${kind=='work'?cInp(lp?'Payday date (clear to unlink)':'Expected payday (optional)','payDate',d.payDate,'date'):''}
+<label class="chk"><input type="checkbox" data-c="week" ${d.week!==false?'checked':''}>Count in the Week tab once ${kind=='work'?'worked':'received'}</label></div>
+<div class="row">${btn(ed?'Save changes':kind=='work'?'Add shift':'Add payday',ed?'csave':'cadd','go')}${ed?btn('Cancel','ccancel'):''}</div>`;
+return`<div class="box" id="dayed"><h2 style="margin-top:4px">${fmtDay(mSel,{weekday:'long',month:'long',day:'numeric'})}</h2>${list}<h2>${ed?'Edit entry':kind=='work'?'Add when you worked or plan to work':'Add when you get paid'}</h2>${form}</div>`}
+function Month(c){const [Y,Mo]=mMonth.split('-').map(Number);const first=new Date(Y,Mo-1,1),start=new Date(Y,Mo-1,1-first.getDay());
+const st=monthStats(mMonth),bills=c.bills/12,covered=sum(S.bills,b=>b.paid),pace=c.goals/12,need=bills+pace,sur=round2(st.income-need),tISO=todayISO();
+let cells='';for(let i=0;i<42;i++){const d=new Date(start.getFullYear(),start.getMonth(),start.getDate()+i,12);const s=isoOf(d);if(i>=35&&d.getMonth()!=Mo-1)break;
+const es=S.cal.filter(e=>e.date==s).sort((a,b)=>a.kind<b.kind?-1:1);const shown=es.slice(0,3).map(e=>{const isW=e.kind=='work';const dim=isW?e.status!='worked':e.status!='received';
+return`<span class="pill ${isW?'w':'p'} ${dim?(isW?'plan':'proj'):''}">${isW?esc(shortName(e))+' ':''}${cellAmt(e.amount)}</span>`}).join('')+(es.length>3?`<span class="pill more">+${es.length-3}</span>`:'');
+cells+=`<button class="day ${d.getMonth()!=Mo-1?'out':''} ${s==tISO?'today':''} ${s==mSel?'sel':''}" data-a="cday|${s}" aria-label="${fmtDay(s,{month:'long',day:'numeric'})}${es.length?', '+es.length+' entries':''}" aria-pressed="${s==mSel}"><span class="dn">${d.getDate()}</span>${shown}</button>`}
+const upcoming=S.cal.filter(e=>e.kind=='pay'&&ymOf(e.date)==mMonth&&e.status!='received').sort((a,b)=>a.date<b.date?-1:1);
+return`<div class="mnav">${btn('‹','cprev')}<h2>${first.toLocaleDateString('en-US',{month:'long',year:'numeric'})}</h2>${btn('›','cnext')}${btn('Today','ctoday')}</div>
+<div class="box"><div class="mute">Projected income this month</div><div class="big">${$(st.income)}</div>
+<div class="kpis"><div class="kpi"><span class="mute">Shifts scheduled</span><b>${$(st.sched)}</b><span class="mute">${$(st.worked)} worked</span></div><div class="kpi"><span class="mute">Paydays expected</span><b>${$(st.payTot)}</b><span class="mute">${$(st.payRec)} received</span></div>
+<div class="kpi"><span class="mute">Monthly bills</span><b>${$(bills)}</b><span class="mute">${$(covered)} covered so far</span></div><div class="kpi"><span class="mute">Goals pace</span><b>${$(pace)}</b><span class="mute">yearly goals ÷ 12</span></div></div>
+<div class="${sur<0?'warn':'ok'}">${sur<0?`${$(-sur)} short of`:`${$(sur)} surplus over`} bills + goals pace (${$(need)})</div>${bar(st.income,need)}
+<div class="mute">${$(st.received)} of the projected income is already worked or received.</div>
+<details class="how" data-d="calhow"><summary>How this is counted</summary><div class="mute">Projected income = every payday in this month + shifts that have no payday linked. A shift with a linked payday is counted once, on its payday, so nothing is doubled. Marking a shift worked (if it has no payday) or a payday received adds it to that week's earnings on the Week tab, unless you untick "Count in the Week tab". Editing or deleting the entry updates the Week tab too. Bills and goals come live from their tabs.</div></details></div>
+<div class="cal"><div class="dow">Sun</div><div class="dow">Mon</div><div class="dow">Tue</div><div class="dow">Wed</div><div class="dow">Thu</div><div class="dow">Fri</div><div class="dow">Sat</div>${cells}</div>
+<div class="legend"><span class="pill w">Shift worked</span><span class="pill w plan">Shift planned</span><span class="pill p">$ Payday received</span><span class="pill p proj">$ Payday projected</span></div>
+${dayEditor()}
+${upcoming.length?`<h2>Upcoming paydays</h2>${upcoming.map(e=>`<div class="mute">${fmtDay(e.date,{weekday:'short',month:'short',day:'numeric'})}: <b>${esc(jobName(e))}</b> ${$(e.amount)}</div>`).join('')}`:''}`}
+function shiftMonth(n){const [Y,Mo]=mMonth.split('-').map(Number);const d=new Date(Y,Mo-1+n,1,12);mMonth=ymOf(isoOf(d));mSel=mMonth==ymOf(todayISO())?todayISO():mMonth+'-01';mEdit=null;cDraft=null}
+function draftFrom(e){const lp=e.kind=='work'?linkedPay(e):null;return{job:e.job||'custom',label:e.label||'',amount:e.amount,hours:e.hours??'',status:e.status,payDate:lp?lp.date:'',date:e.date,week:e.week!==false}}
+function commitDraft(ed){const d=cDraft||blankDraft();const kind=ed?ed.kind:mForm;const amt=num(d.amount);
+if(!amt){msg='Enter an amount in dollars.';return false}
+const job=S.jobs.some(j=>j.id==d.job)?d.job:'custom';const label=job=='custom'?String(d.label||'').trim():'';
+if(job=='custom'&&!label){msg='Type a name for this income source.';return false}
+unsyncAll();
+const date=ed&&/^\d{4}-\d{2}-\d{2}$/.test(d.date||'')?d.date:mSel;
+const status=kind=='work'?(d.status=='worked'?'worked':'planned'):(d.status=='received'?'received':'projected');
+const base={job,label,amount:amt,status,date,week:d.week!==false};
+if(ed){Object.assign(ed,base);if(kind=='work')ed.hours=d.hours===''?'':num(d.hours)}
+else{ed={id:uid(),kind,...base};if(kind=='work'){ed.hours=d.hours===''?'':num(d.hours);ed.payId=''}else ed.workId='';S.cal.push(ed)}
+if(kind=='work'){const pd=/^\d{4}-\d{2}-\d{2}$/.test(d.payDate||'')?d.payDate:'';const lp=linkedPay(ed);
+if(pd&&lp){lp.date=pd;lp.amount=amt;lp.job=job;lp.label=label}
+else if(pd){const p={id:uid(),kind:'pay',job,label,amount:amt,status:'projected',date:pd,week:base.week,workId:ed.id};S.cal.push(p);ed.payId=p.id}
+else if(lp){S.cal=S.cal.filter(x=>x!==lp);ed.payId=''}}
+if(kind=='pay'){const lw=linkedWork(ed);if(lw){lw.amount=amt}}
+mSel=date;mMonth=ymOf(date);return true}
 const monday=()=>{const d=new Date();d.setDate(d.getDate()-(d.getDay()+6)%7);return d.toLocaleDateString('en-CA')};
 const wk=()=>S.weeks[monday()]||(S.weeks[monday()]={earn:{},time:{},uberHours:0,extra:0,goals:0});
 const sum=(a,f)=>a.reduce((t,x)=>t+(+f(x)||0),0);
@@ -49,7 +161,7 @@ const views={
 Week(c){const w=wk(),got=sum(S.jobs,j=>w.earn[j.id]),gap=Math.max(0,c.target-got),over=Math.max(0,got-c.target),need=S.set.rate>0?gap/S.set.rate:0;
 const work=sum(S.jobs,j=>j.type=='weekly'&&w.earn[j.id]!==0?j.hours:0)+(+w.uberHours||0)+need;
 const buffer=168-sum(S.time,t=>t.hours)-work;
-return`<div class="big">${$(gap)}</div><div>left of ${$(c.target)} this week (from ${monday()})</div>${bar(got,c.target,c.billsW)}<div class="mute">${$(got)} earned. The line marks bills covered at ${$(c.billsW)}.</div>
+return`<div class="big">${$(gap)}</div><div>left of ${$(c.target)} this week (from ${monday()})</div>${bar(got,c.target,c.billsW)}<div class="mute">${$(got)} earned. The line marks bills covered at ${$(c.billsW)}.</div>${(()=>{const a=sum(S.cal.filter(e=>e.sync&&e.sync.wk==monday()),e=>e.sync.amt);return a?`<div class="mute">Includes ${$(a)} from Month calendar entries marked worked or received.</div>`:''})()}
 <div class="box">${gap?`<div class="big">${need.toFixed(1)} h</div>of Uber left at $${S.set.rate}/hr`:`<b>Target hit. You can stop driving.</b><br>${$(over)} over, for extra debt payoff.`}
 <div class="row">${[22,25,26,27,32].map(r=>btn('$'+r,'rate|'+r,r==S.set.rate?'go':'')).join('')}</div>${inp('Custom rate','set.rate',S.set.rate)}</div>
 <div class="${buffer<12?'warn':'mute'}">Rest and buffer: about ${Math.round(buffer)} h${buffer<12?'. Too tight: bank personal time or drive peak hours.':''}</div>
@@ -57,6 +169,7 @@ return`<div class="big">${$(gap)}</div><div>left of ${$(c.target)} this week (fr
 <div class="row">${inp('Uber online hours','w.uberHours',w.uberHours)}${inp('Extra debt paid','w.extra',w.extra)}</div>
 <h2>Time this week</h2>${S.time.filter(t=>t.track=='yes').map(t=>`<div class="box">${esc(t.name)}: <b>${w.time[t.id]||0}</b> of ${t.hours} h${bar(w.time[t.id]||0,t.hours)}<div class="row">${btn('+0.5 h',`time|${t.id}|0.5`)}${btn('+1 h',`time|${t.id}|1`,'go')}${btn('−0.5 h',`time|${t.id}|-0.5`)}</div></div>`).join('')}
 <h2>Past weeks</h2>${Object.keys(S.weeks).filter(k=>k!=monday()).sort().reverse().slice(0,8).map(k=>{const p=S.weeks[k];return`<div class="mute">${k}: ${$(sum(Object.values(p.earn),x=>x))} earned, ${$(p.goals)} to goals, ${$(p.extra)} extra debt</div>`}).join('')||'<div class="mute">This is your first week.</div>'}`},
+Month,
 Goals(c){const w=c.goalsW,left=g=>Math.max(0,g.target-g.saved);
 return`<div class="big">${$(sum(S.goals,g=>g.saved))}</div>saved of ${$(c.goals)}
 <div class="box">Suggested split of ${$(w)} a week${[['Sprint',.6],['Rolling',.2],['Future',.2]].map(([b,p])=>{const a=S.goals.filter(g=>g.bucket==b&&left(g));return`<div><b>${b} ${$(w*p)}</b>: ${a.length?esc(b=='Sprint'?a[0].name:a.map(g=>g.name).join(', ')):'all funded, move this money up'}</div>`}).join('')}</div>
@@ -81,8 +194,10 @@ document.documentElement.dataset.theme=S.set.theme;
 m.innerHTML=(canSave?'':'<p class="warn">Saving is unavailable here. Copy a backup before closing.</p>')+(msg?`<p class="warn" role="status">${msg}</p>`:'')+views[tab](calc());
 open.forEach(id=>{const d=m.querySelector(`[data-d="${id}"]`);if(d)d.open=true});
 if(f)m.querySelector(`[data-k="${f}"]`)?.focus({preventScroll:true});
+if(mScroll){mScroll=false;document.getElementById('dayed')?.scrollIntoView({block:'start'})}
 n.innerHTML=Object.keys(views).map(t=>`<button data-a="tab|${t}" aria-current="${t==tab}">${t}</button>`).join('')}
-m.addEventListener('change',e=>{const k=e.target.dataset.k;if(!k)return;const p=k.split('.');let o=p[0]=='w'?wk():S;if(p[0]=='w')p.shift();const last=p.pop();p.forEach(x=>o=o[x]);
+m.addEventListener('change',e=>{const c=e.target.dataset.c;if(c){const d=cDraft||(cDraft=blankDraft());d[c]=e.target.type=='checkbox'?e.target.checked:e.target.value;if(c=='job')draw();return}
+const k=e.target.dataset.k;if(!k)return;const p=k.split('.');let o=p[0]=='w'?wk():S;if(p[0]=='w')p.shift();const last=p.pop();p.forEach(x=>o=o[x]);
 o[last]=e.target.type=='number'?(e.target.value===''?'':+e.target.value):e.target.value;save();setTimeout(draw)});
 m.addEventListener('keydown',e=>{if(e.key!='Enter')return;const a=e.target.dataset?.enter;if(!a)return;e.preventDefault();m.querySelector(`[data-a="${a}"]`)?.click()});
 document.addEventListener('click',e=>{const a=e.target.dataset?.a;if(!a)return;const[act,x,y]=a.split('|'),w=wk(),pending=msg;msg='';
@@ -100,7 +215,18 @@ if(act=='del'){if(pending=='Tap Delete again to confirm: '+a)S[x].splice(+y,1);e
 if(act=='new')S[x].push({id:uid(),...{goals:{name:'New goal',target:500,saved:0,date:'',kind:'Ongoing',bucket:'Rolling'},bills:{name:'New bill',monthly:0,paid:0,tier:'Flexible'},time:{name:'New habit',hours:3,track:'yes'},jobs:{name:'New job',type:'weekly',amt:0,hours:0}}[x]});
 if(act=='theme')S.set.theme=(S.set.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))=='dark'?'light':'dark';
 if(act=='export'){const t=JSON.stringify(S),b=document.getElementById('bk');b.value=t;b.select();const done=s=>e.target.textContent=s;try{navigator.clipboard.writeText(t).then(()=>done('Copied'),()=>done('Select and copy the text'))}catch(_){done('Select and copy the text')}return}
-if(act=='import'){try{const d=JSON.parse(document.getElementById('bk').value);if(!d.set||!['jobs','bills','goals','time'].every(k=>Array.isArray(d[k]))||!d.weeks)throw 0;d.bills.forEach(b=>{if(b.paid==null)b.paid=0});S=d;canSave=true;msg='Backup restored.'}catch(_){msg='That text is not a complete backup. Paste the whole thing.'}}
+if(act=='import'){try{const d=JSON.parse(document.getElementById('bk').value);if(!d.set||!['jobs','bills','goals','time'].every(k=>Array.isArray(d[k]))||!d.weeks)throw 0;d.bills.forEach(b=>{if(b.paid==null)b.paid=0});S=d;normCal();canSave=true;msg='Backup restored.'}catch(_){msg='That text is not a complete backup. Paste the whole thing.'}}
+if(act=='cprev')shiftMonth(-1);
+if(act=='cnext')shiftMonth(1);
+if(act=='ctoday'){mMonth=ymOf(todayISO());mSel=todayISO();mEdit=null;cDraft=null}
+if(act=='cday'){mSel=x;mMonth=ymOf(x);mEdit=null;cDraft=null;mScroll=true}
+if(act=='cform'){mForm=x;mEdit=null;if(cDraft)cDraft.status=''}
+if(act=='cadd'){if(commitDraft(null)){cDraft=null;mEdit=null;resync()}}
+if(act=='csave'){const ed=findCal(mEdit);if(ed&&commitDraft(ed)){cDraft=null;mEdit=null;resync()}}
+if(act=='cedit'){const ed=findCal(x);if(ed){mEdit=x;cDraft=draftFrom(ed);mScroll=true}}
+if(act=='ccancel'){mEdit=null;cDraft=null}
+if(act=='ctog'){const ed=findCal(x);if(ed){if(ed.kind=='work')ed.status=ed.status=='worked'?'planned':'worked';else ed.status=ed.status=='received'?'projected':'received';resync()}}
+if(act=='cdel'){if(pending=='Tap Delete again to confirm: '+a){unsyncAll();const ed=findCal(x);if(ed){if(ed.kind=='work'){const lp=linkedPay(ed);if(lp)S.cal=S.cal.filter(z=>z!==lp)}const lw=linkedWork(ed);if(lw)lw.payId='';S.cal=S.cal.filter(z=>z!==ed)}if(mEdit==x)mEdit=null;cDraft=null;resync()}else msg='Tap Delete again to confirm: '+a}
 if(msg.startsWith('Tap Delete')||msg.startsWith('Tap Reset')){const at=scrollY;save();draw();const t=m.querySelector(`[data-a="${a}"]`);if(t){t.textContent=act=='breset'?'Confirm reset':'Confirm delete';t.classList.add('go')}m.querySelector('[role=status]')?.remove();scrollTo(0,at);return}
 save();draw()});
 if(!S.jobs.length&&!S.bills.length){tab='Setup';msg='Paste your backup text in the box at the bottom, then tap Restore.'}
