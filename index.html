@@ -37,6 +37,17 @@ nav button{flex:1;border:0;padding:4px}nav button[aria-current=true]{background:
 .chk{display:flex;align-items:center;gap:8px;flex-basis:100%;font-size:.9rem;color:var(--ink)}.chk input{width:22px;min-height:22px;flex:none}
 .ok{color:#1f8a4c;font-weight:600}details.how summary{cursor:pointer;color:var(--mute);font-size:.9rem}
 nav button{font-size:.86rem;padding:6px 1px}
+textarea#qu{flex:1 1 100%;resize:vertical}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.chip{display:inline-block;background:var(--bg);border:1px solid var(--court);color:var(--ink);border-radius:999px;padding:3px 10px;font-size:.85rem;font-weight:600}
+.done{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--bg);border-radius:8px;padding:6px 10px;margin-top:6px}
+.syncbar{text-align:right;font-size:.75rem;margin:-4px 0 2px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(70px + env(safe-area-inset-bottom,0px));background:var(--court);color:var(--bg);padding:8px 14px;border-radius:999px;font-weight:600;z-index:5;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+:root{--spent:#1f8a4c}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--spent:#3cc77a}}
+:root[data-theme=dark]{--spent:#3cc77a}
+.bar{display:flex;overflow:hidden}.bar i{flex:none}.bar .sp{display:block;height:100%;background:var(--spent);flex:none}
+.spent{color:var(--spent);font-weight:600}.sw{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--court);vertical-align:-1px;margin:0 3px 0 6px}.sw.sp{background:var(--spent);margin-left:0}
+.sub{font-size:.78rem;color:var(--mute);flex-basis:100%;margin-top:2px}
 </style></head><body><main id="m"></main><nav id="n"></nav>
 <script>
 const KEY='money-time-v1';
@@ -46,7 +57,8 @@ try{const r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){canSave=fals
 const save=()=>{try{if(canSave)localStorage.setItem(KEY,JSON.stringify(S))}catch(e){canSave=false}};
 const uid=()=>'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 S.jobs.concat(S.bills,S.goals,S.time).forEach(o=>o.id||(o.id=uid()));
-S.bills.forEach(b=>{if(b.paid==null)b.paid=0});
+function normSpent(){(Array.isArray(S.bills)?S.bills:[]).concat(Array.isArray(S.goals)?S.goals:[]).forEach(o=>{const v=parseFloat(o.spent);o.spent=isFinite(v)?Math.max(0,Math.round(v*100)/100):0})}
+S.bills.forEach(b=>{if(b.paid==null)b.paid=0});normSpent();
 // ---- Month calendar ----
 const isoOf=d=>d.toLocaleDateString('en-CA');
 const todayISO=()=>isoOf(new Date());
@@ -77,6 +89,137 @@ const k=mondayOf(e.date),w=S.weeks[k]||(S.weeks[k]={earn:{},time:{},uberHours:0,
 if(job)w.earn[job]=round2((+w.earn[job]||0)+e.amount);if(hrs)w.uberHours=round2((+w.uberHours||0)+hrs);
 e.sync={wk:k,job,amt:job?e.amount:0,hrs}})}
 normCal();save();
+
+// ---- Quick update + Cloud sync ----
+const SYNCKEY='money-time-sync-cfg';
+if(!S.meta||typeof S.meta!='object')S.meta={updatedAt:0};if(!isFinite(+S.meta.updatedAt))S.meta.updatedAt=0;
+save();
+let CFG={token:'',gistId:'',lastSyncAt:0,lastRemoteUpdatedAt:0};
+try{const c=JSON.parse(localStorage.getItem(SYNCKEY)||'null');if(c&&typeof c=='object')CFG={...CFG,...c}}catch(_){}
+const saveCfg=()=>{try{localStorage.setItem(SYNCKEY,JSON.stringify(CFG))}catch(_){}};
+const syncOn=()=>!!(CFG.token&&CFG.gistId);
+let syncStatus='',syncBusy=false,pushTimer=null,syncAgain=false,toast='',toastTimer=null,syncMsg='';
+const ghHeaders=()=>({Authorization:'Bearer '+CFG.token,Accept:'application/vnd.github+json','Content-Type':'application/json'});
+const payload=()=>JSON.stringify({version:1,updatedAt:+S.meta.updatedAt||0,data:S});
+function setStatus(s){syncStatus=s;for(const id of ['syncstat','syncstat2']){const el=document.getElementById(id);if(el)el.textContent=s}}
+function showToast(t){toast=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{toast='';document.getElementById('toast')?.remove()},3500);draw()}
+function normalizeAll(){if(!S.set||typeof S.set!='object')S.set=seed().set;for(const k of ['jobs','bills','goals','time'])if(!Array.isArray(S[k]))S[k]=[];
+S.jobs.concat(S.bills,S.goals,S.time).forEach(o=>{if(o&&typeof o=='object')o.id||(o.id=uid())});
+S.bills.forEach(b=>{if(b&&b.paid==null)b.paid=0});normSpent();normCal();if(!S.meta||typeof S.meta!='object')S.meta={updatedAt:0};if(!isFinite(+S.meta.updatedAt))S.meta.updatedAt=0}
+function readRemote(g){const f=g&&g.files&&(g.files['money-time-sync.json']||Object.values(g.files)[0]);if(!f||typeof f.content!='string')return null;try{const p=JSON.parse(f.content);if(!p||typeof p!='object'||!p.data||typeof p.data!='object')return null;return{updatedAt:+p.updatedAt||+(p.data.meta&&p.data.meta.updatedAt)||0,data:p.data}}catch(_){return null}}
+async function ghPatch(){const p=await fetch('https://api.github.com/gists/'+encodeURIComponent(CFG.gistId),{method:'PATCH',headers:ghHeaders(),body:JSON.stringify({files:{'money-time-sync.json':{content:payload()}}}),cache:'no-store'});if(!p.ok)throw new Error('HTTP '+p.status)}
+async function pushNow(){if(!syncOn())return;if(syncBusy){syncAgain=true;return}syncBusy=true;setStatus('Syncing…');
+try{await ghPatch();CFG.lastSyncAt=Date.now();CFG.lastRemoteUpdatedAt=+S.meta.updatedAt||0;saveCfg();setStatus('Synced')}
+catch(_){setStatus('Offline — saved locally')}
+finally{syncBusy=false;if(syncAgain){syncAgain=false;schedulePush()}}}
+function schedulePush(){if(!syncOn())return;clearTimeout(pushTimer);pushTimer=setTimeout(()=>{pushTimer=null;syncThenPush()},1500)}
+// Before pushing, check the Gist so a newer chat update is never overwritten by an older phone edit.
+async function syncThenPush(){if(!syncOn()||syncBusy)return;syncBusy=true;setStatus('Syncing…');let pulled=false,failed=false;
+try{const r=await fetch('https://api.github.com/gists/'+encodeURIComponent(CFG.gistId),{headers:ghHeaders(),cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
+const rem=readRemote(await r.json());
+if(rem&&rem.updatedAt>(+S.meta.updatedAt||0)){S=rem.data;normalizeAll();S.meta.updatedAt=rem.updatedAt;save();pulled=true}
+else if(!rem||(+S.meta.updatedAt||0)>rem.updatedAt){await ghPatch()}
+CFG.lastSyncAt=Date.now();CFG.lastRemoteUpdatedAt=+S.meta.updatedAt||0;saveCfg();setStatus('Synced')}
+catch(_){failed=true;setStatus('Offline — saved locally')}
+finally{syncBusy=false}
+if(pulled)showToast('Synced latest updates');if(syncAgain){syncAgain=false;if(!failed)schedulePush()}}
+function touch(){S.meta.updatedAt=Math.max(Date.now(),(+S.meta.updatedAt||0)+1);schedulePush()}
+async function pullNow(manual){if(!syncOn()||syncBusy)return;await syncThenPush();if(manual)draw()}
+async function connectSync(){const tEl=document.getElementById('synctoken'),gEl=document.getElementById('syncgist');
+const token=(tEl&&tEl.value.trim())||CFG.token,gist=(gEl?gEl.value.trim():'')||'';
+if(!token){syncMsg='Paste a GitHub token first (only the gist scope is needed).';draw();return}
+CFG.token=token;if(gist&&gist!=CFG.gistId)CFG.gistId=gist;saveCfg();setStatus('Syncing…');syncMsg='';
+if(!CFG.gistId){try{const r=await fetch('https://api.github.com/gists',{method:'POST',headers:ghHeaders(),body:JSON.stringify({description:'Money & Goals Tracker private sync',public:false,files:{'money-time-sync.json':{content:payload()}}}),cache:'no-store'});
+if(!r.ok)throw new Error('HTTP '+r.status);const g=await r.json();if(!g.id)throw new Error('no id');CFG.gistId=g.id;CFG.lastSyncAt=Date.now();CFG.lastRemoteUpdatedAt=+S.meta.updatedAt||0;saveCfg();setStatus('Synced');syncMsg='Connected. A new private Gist was created.';}
+catch(_){setStatus('Offline — saved locally');syncMsg='Could not create the Gist. Check the token (it needs gist scope) and your connection.'}
+draw();return}
+saveCfg();await syncThenPush();syncMsg=syncStatus=='Synced'?'Connected and synced.':'Could not sync yet. Your data is saved on this phone.';draw()}
+function disconnectSync(){try{localStorage.removeItem(SYNCKEY)}catch(_){}CFG={token:'',gistId:'',lastSyncAt:0,lastRemoteUpdatedAt:0};clearTimeout(pushTimer);syncStatus='';syncMsg='Disconnected. Your budget data on this phone is unchanged.'}
+async function copyText(t,okMsg){try{await navigator.clipboard.writeText(t);syncMsg=okMsg}catch(_){syncMsg='Copy failed. Gist ID: '+t}draw()}
+function syncCard(){const on=syncOn();
+return '<h2>Cloud Sync (Chat ↔ Phone)</h2><div class="box"><div class="mute">Keeps this phone and chat updates in step through a private GitHub Gist. The token stays only on this phone; it is never in your backup text.</div>'
++'<label class="wide">GitHub token<input id="synctoken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="'+(CFG.token?'Saved (leave blank to keep it)':'ghp_… or github_pat_…')+'"></label>'
++'<div class="mute">A token with only the <b>gist</b> scope is all it needs.</div>'
++'<label class="wide">Sync Gist ID (optional)<input id="syncgist" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="'+esc(CFG.gistId||'')+'" placeholder="Leave blank to create a new private Gist"></label>'
++(CFG.gistId?'<div class="mute">Gist ID: <b>'+esc(CFG.gistId)+'</b></div>':'')
++'<div class="row">'+btn(on?'Sync now':'Connect &amp; Sync','syncconnect','go')+(CFG.gistId?btn('Copy Gist ID','synccopy'):'')+(CFG.token||CFG.gistId?btn('Disconnect','syncdisc'):'')+'</div>'
++'<div class="mute" id="syncstat2">'+esc(on?(syncStatus||'Connected'):'Not connected')+'</div>'+(CFG.lastSyncAt?'<div class="mute">Last sync: '+esc(new Date(CFG.lastSyncAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))+'</div>':'')+(syncMsg?'<div role="status">'+esc(syncMsg)+'</div>':'')+'</div>'}
+function syncTop(){return(syncOn()?'<div class="mute syncbar" id="syncstat">'+esc(syncStatus||'Connected')+'</div>':'')+(toast?'<div class="toast" id="toast" role="status">'+esc(toast)+'</div>':'')}
+
+// ---- Quick update parser ----
+let quText='',quUndo=null,quDone='';
+const MONTHS={jan:0,january:0,feb:1,february:1,mar:2,march:2,apr:3,april:3,may:4,jun:5,june:5,jul:6,july:6,aug:7,august:7,sep:8,sept:8,september:8,oct:9,october:9,nov:10,november:10,dec:11,december:11};
+const MONRE='jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
+const shiftToday=n=>{const d=new Date();d.setDate(d.getDate()+n);return isoOf(d)};
+function resolveMD(mon,day,year){const now=new Date();let y=year?(year<100?2000+year:year):now.getFullYear();if(!year&&mon<now.getMonth()-6)y++;const d=new Date(y,mon,day,12);if(d.getMonth()!=mon)return null;return isoOf(d)}
+const fmtShort=s=>fmtDay(s,{weekday:'short',month:'short',day:'numeric'});
+const STOP=new Set(['the','a','an','on','for','of','to','my','in','at','and','from','with','this','week','made','earned','got','did','log','add','added']);
+const words=s=>String(s||'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').split(/\s+/).filter(w=>w&&!STOP.has(w));
+function lev(a,b){const m=a.length,n=b.length;if(!m)return n;if(!n)return m;let p=Array.from({length:n+1},(_,i)=>i);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]==b[j-1]?0:1));p=c}return p[n]}
+const aliasHit=(tok,name,id)=>{if(/^(tc|tennis|tape)$/.test(tok))return id=='tc'||/tennis|tape/i.test(name);if(tok=='uber')return id=='uber'||/uber/i.test(name);return false};
+function scoreName(toks,name,id){const nw=words(name);if(!nw.length)return 0;let best=0;const joined=toks.join(' ');
+if(joined&&joined.includes(nw.join(' ')))best=Math.max(best,1);
+for(const t of toks){if(aliasHit(t,name,id))best=Math.max(best,.95);for(const w of nw){if(t==w)best=Math.max(best,.9);else if(t.length>=3&&w.length>=3&&(w.startsWith(t)||t.startsWith(w)))best=Math.max(best,.8);else if(t.length>=4&&w.length>=4&&lev(t,w)<=1)best=Math.max(best,.7)}}return best}
+function bestMatch(toks,lists){let all=[];for(const [kind,arr] of lists)for(const o of arr){if(o&&typeof o=='object')all.push({kind,o,s:scoreName(toks,o.name,o.id)})}
+all=all.filter(x=>x.s>=.7).sort((a,b)=>b.s-a.s);if(!all.length)return null;return{...all[0],ties:all.filter(x=>Math.abs(x.s-all[0].s)<1e-9)}}
+function parseClause(raw){let t=' '+raw.toLowerCase().replace(/\$/g,' ').replace(/(\d),(\d{3})\b/g,'$1$2')+' ';const dates=[];
+t=t.replace(/\b(today|yesterday|tomorrow)\b/g,(m0,w)=>{dates.push(shiftToday(w=='today'?0:w=='yesterday'?-1:1));return' '});
+t=t.replace(new RegExp('\\b('+MONRE+')\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b','g'),(m0,mo,d,y)=>{const iso=resolveMD(MONTHS[mo.replace('.','')],+d,y?+y:0);if(iso)dates.push(iso);return' '});
+t=t.replace(new RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+('+MONRE+')\\b','g'),(m0,d,mo)=>{const iso=resolveMD(MONTHS[mo],+d,0);if(iso)dates.push(iso);return' '});
+t=t.replace(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/g,(m0,mo,d,y)=>{const iso=resolveMD(+mo-1,+d,y?+y:0);if(iso)dates.push(iso);return' '});
+let hours=null;t=t.replace(/\b(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b/g,(m0,h)=>{if(hours==null)hours=+h;return' '});
+const nums=(t.match(/\d+(?:\.\d+)?/g)||[]).map(x=>round2(parseFloat(x)));
+const toks=words(t.replace(/\d+(?:\.\d+)?/g,' '));
+const has=re=>re.test(t);
+const amt=nums.length?nums[0]:null;
+const jobM=bestMatch(toks,[['job',S.jobs]]);
+const calWord=has(/\b(worked|shift|shifts|payday|pay day|scheduled|planned)\b/);
+if(jobM&&(calWord||dates.length)){const j=jobM.o;let workDate=null,payDate=null;
+const paydayWord=has(/\b(payday|pay day)\b/),workedWord=has(/\b(worked|shift|shifts)\b/);
+if(dates.length>=2){workDate=dates[0];payDate=dates[1]}
+else if(dates.length==1){if(paydayWord&&!workedWord)payDate=dates[0];else if(has(/\b(paid|pays)\b/)||paydayWord){payDate=dates[0];workDate=todayISO()}else workDate=dates[0]}
+else if(paydayWord&&!workedWord)payDate=todayISO();else workDate=todayISO();
+if(amt==null)return{err:'Add a dollar amount for "'+raw.trim()+'".'};
+if(payDate&&!workDate){return{kind:'cal',entries:[{id:uid(),kind:'pay',job:j.id,label:'',amount:amt,status:has(/\breceived\b/)?'received':'projected',date:payDate,week:true,workId:''}],text:j.name+': '+$(amt)+' payday '+fmtShort(payDate)+(has(/\breceived\b/)?' (received)':' (projected)')}}
+const planned=has(/\b(planned|scheduled|plan)\b/);
+const status=planned?'planned':(workDate<=todayISO()?'worked':'planned');
+const w={id:uid(),kind:'work',job:j.id,label:'',amount:amt,status,date:workDate,week:true,hours:hours==null?'':hours,payId:''};const entries=[w];
+if(payDate){const p={id:uid(),kind:'pay',job:j.id,label:'',amount:amt,status:'projected',date:payDate,week:true,workId:w.id};w.payId=p.id;entries.push(p)}
+return{kind:'cal',entries,text:j.name+': '+$(amt)+' shift '+fmtShort(workDate)+' ('+status+')'+(hours!=null?' · '+hours+'h':'')+(payDate?' + payday '+fmtShort(payDate):'')}}
+if(has(/\bspent\b/)){if(amt==null)return{err:'Add a dollar amount for what you spent.'};const m=bestMatch(toks,[['goal',S.goals],['bill',S.bills]]);if(!m)return{err:'Couldn\'t find a goal or bill in "'+raw.trim()+'".'};
+return{kind:'spent',m,amt,text:m.o.name+' ('+(m.kind=='goal'?'Goal':'Bill')+'): +'+$(amt)+' spent'}}
+if(has(/\b(saved|save|covered|cover|paid|pay|full)\b/)){const full=has(/\bfull\b/);if(amt==null&&!full)return{err:'Add a dollar amount.'};
+const preferBill=has(/\b(covered|cover|paid|pay)\b/),preferGoal=has(/\b(saved|save)\b/);
+const m=bestMatch(toks,[['goal',S.goals],['bill',S.bills]]);if(!m)return{err:'Couldn\'t find a goal or bill in "'+raw.trim()+'".'};
+let pick=m;if(m.ties.length>1){const want=preferBill?'bill':preferGoal?'goal':null;const alt=want&&m.ties.find(x=>x.kind==want);if(alt)pick=alt}
+const paidWord=has(/\b(paid|pay)\b/)&&!has(/\b(saved|save|covered|cover)\b/);
+if(pick.kind=='goal'){const a=full?Math.max(0,round2((+pick.o.target||0)-(+pick.o.saved||0))):amt;return{kind:'gsave',o:pick.o,amt:a,text:pick.o.name+' (Goal): +'+$(a)+' saved'}}
+const b=pick.o;const a=full?Math.max(0,round2((+b.monthly||0)-(+b.paid||0))):amt;
+if(paidWord&&!full)return{kind:'bpaid',o:b,amt:a,text:b.name+' (Bill): +'+$(a)+' covered and +'+$(a)+' spent (paid out)'};
+return{kind:'bcover',o:b,amt:a,full,text:b.name+' (Bill): '+(full?'covered in full (+'+$(a)+')':'+'+$(a)+' covered')}}
+if(hours!=null&&amt==null){const tm=bestMatch(toks,[['time',S.time]]);
+if(tm&&(!jobM||tm.s>=jobM.s))return{kind:'time',o:tm.o,hours,text:tm.o.name+': +'+hours+'h this week'};
+if(jobM&&isUber({job:jobM.o.id}))return{kind:'earn',o:jobM.o,amt:0,hours,text:jobM.o.name+': +'+hours+'h this week'};
+return{err:'Couldn\'t find a time category in "'+raw.trim()+'".'}}
+if(jobM&&amt!=null){const j=jobM.o;const hrs=hours!=null&&isUber({job:j.id})?hours:null;return{kind:'earn',o:j,amt,hours:hrs,text:j.name+': +'+$(amt)+(hrs!=null?' & +'+hrs+'h':'')+' this week'}}
+return{err:'Couldn\'t understand "'+raw.trim()+'".'}}
+function parseQuick(text){const parts=String(text||'').replace(/(\d),(\d{3})\b/g,'$1$2').split(/[,;\n]+/).map(s=>s.trim()).filter(Boolean);
+const items=[],errors=[];for(const p of parts){const r=parseClause(p);if(r.err)errors.push(r.err);else items.push(r)}return{items,errors}}
+function applyQuick(items){let calChanged=false;for(const it of items){const w=wk();
+if(it.kind=='earn'){if(it.amt)w.earn[it.o.id]=round2((+w.earn[it.o.id]||0)+it.amt);if(it.hours)w.uberHours=round2((+w.uberHours||0)+it.hours)}
+if(it.kind=='time'){w.time[it.o.id]=round2((+w.time[it.o.id]||0)+it.hours)}
+if(it.kind=='spent'){it.m.o.spent=round2((+it.m.o.spent||0)+it.amt)}
+if(it.kind=='gsave'){it.o.saved=round2((+it.o.saved||0)+it.amt);w.goals=round2((+w.goals||0)+it.amt)}
+if(it.kind=='bcover'){it.o.paid=round2((+it.o.paid||0)+it.amt)}
+if(it.kind=='bpaid'){it.o.paid=round2((+it.o.paid||0)+it.amt);it.o.spent=round2((+it.o.spent||0)+it.amt)}
+if(it.kind=='cal'){if(!calChanged)unsyncAll();S.cal.push(...it.entries);calChanged=true}}
+if(calChanged)resync()}
+const QU_EXAMPLES=['Uber 180 6h','spent 150 car','worked TC today 600 paid Jan 5'];
+function quPreviewHTML(){if(!quText.trim())return'';const r=parseQuick(quText);
+const chips=r.items.length?'<div class="chips">'+r.items.map(i=>'<span class="chip">'+esc(i.text)+'</span>').join('')+'</div>':'';
+if(r.errors.length||!r.items.length)return'<div class="mute">'+esc(r.errors[0]||'Not recognized yet.')+' Try one of these:</div><div class="row">'+QU_EXAMPLES.map((x,i)=>'<button data-a="qchip|'+i+'">'+esc(x)+'</button>').join('')+'</div>'+chips;
+return chips}
+function quickCard(){return'<div class="box qu"><b>Quick update</b><div class="row"><textarea id="qu" rows="2" aria-label="Quick update" placeholder="Type an update: &quot;Uber 180 6h&quot;, &quot;spent 150 car&quot;, &quot;TC 600 paid Jan 5&quot;">'+esc(quText)+'</textarea></div><div id="quprev">'+quPreviewHTML()+'</div><div class="row">'+btn('Apply','qapply','go')+'</div>'+(quDone?'<div class="done" role="status"><span>'+esc(quDone)+'</span>'+(quUndo?btn('Undo','qundo'):'')+'</div>':'')+'</div>'}
 let mMonth=ymOf(todayISO()),mSel=todayISO(),mForm='work',mEdit=null,cDraft=null,mScroll=false;
 const blankDraft=()=>({job:S.jobs[0]?.id||'custom',label:'',amount:'',hours:'',status:'',payDate:'',date:mSel,week:true});
 function monthStats(ym){const inM=e=>ymOf(e.date)==ym;const pays=S.cal.filter(e=>e.kind=='pay'&&inM(e)),works=S.cal.filter(e=>e.kind=='work'&&inM(e));
@@ -148,11 +291,15 @@ const sum=(a,f)=>a.reduce((t,x)=>t+(+f(x)||0),0);
 const round2=n=>Math.round(n*100)/100;
 const $=n=>{const v=round2(+n||0);return'$'+v.toLocaleString('en-US',Math.abs(v-Math.round(v))>.004?{minimumFractionDigits:2,maximumFractionDigits:2}:{maximumFractionDigits:0})};
 const esc=v=>String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
-const bar=(v,max,mark)=>`<div class="bar"><i style="width:${Math.min(100,max?v/max*100:0)}%"></i>${mark!=null?`<b style="left:${Math.min(100,mark/max*100)}%"></b>`:''}</div>`;
+const pct=(v,max)=>Math.min(100,max?Math.max(0,v)/max*100:0);
+const bar=(v,max,mark)=>`<div class="bar"><i style="width:${pct(v,max)}%"></i>${mark!=null?`<b style="left:${Math.min(100,mark/max*100)}%"></b>`:''}</div>`;
 const inp=(label,path,val,type='number',cls='')=>`<label class="${cls}">${label}<input data-k="${path}" type="${type}" ${type=='number'?'inputmode="decimal" step="any"':''} value="${esc(val)}"></label>`;
 const sel=(label,path,val,opts)=>`<label>${label}<select data-k="${path}">${opts.map(o=>`<option ${o==val?'selected':''}>${o}</option>`).join('')}</select></label>`;
 const btn=(t,act,cls='')=>`<button class="${cls}" data-a="${act}">${t}</button>`;
 const ctl=(list,i)=>`<div class="row">${btn('↑',`up|${list}|${i}`)}${btn('↓',`down|${list}|${i}`)}${btn('Delete',`del|${list}|${i}`)}</div>`;
+const sbar=(funded,spent,max,mark)=>{const g=pct(spent,max),b=Math.min(100-g,pct(Math.max(0,funded-spent),max));return`<div class="bar"><span class="sp" style="width:${g}%"></span><i style="width:${b}%"></i>${mark!=null?`<b style="left:${pct(mark,max)}%"></b>`:''}</div>`};
+const legend=(word)=>`<div class="mute"><span class="sw sp"></span>Spent <span class="sw"></span>${word}</div>`;
+const spentRow=(id,act,i)=>`<div class="row"><input class="amt" id="${id}-${i}" data-enter="${act}|${i}|1" type="number" inputmode="decimal" step="any" min="0" placeholder="Spent ($)" aria-label="Amount spent in dollars">${btn('+ Spent',`${act}|${i}|1`)}${btn('−',`${act}|${i}|-1`)}</div>`;
 const amtRow=(id,act,i,extra='')=>`<div class="row"><input class="amt" id="${id}-${i}" data-enter="${act}|${i}|1" type="number" inputmode="decimal" step="any" min="0" placeholder="Amount ($)" aria-label="Amount in dollars">${btn('+ Add',`${act}|${i}|1`,'go')}${btn('−',`${act}|${i}|-1`)}${extra}</div>`;
 function calc(){const weeks=Math.max(1,52-S.set.weeksOff),keep=1-Math.min(60,Math.max(0,S.set.tax))/100;
 const bills=sum(S.bills,b=>b.monthly)*12,goals=sum(S.goals,g=>g.target);
@@ -161,61 +308,75 @@ const views={
 Week(c){const w=wk(),got=sum(S.jobs,j=>w.earn[j.id]),gap=Math.max(0,c.target-got),over=Math.max(0,got-c.target),need=S.set.rate>0?gap/S.set.rate:0;
 const work=sum(S.jobs,j=>j.type=='weekly'&&w.earn[j.id]!==0?j.hours:0)+(+w.uberHours||0)+need;
 const buffer=168-sum(S.time,t=>t.hours)-work;
-return`<div class="big">${$(gap)}</div><div>left of ${$(c.target)} this week (from ${monday()})</div>${bar(got,c.target,c.billsW)}<div class="mute">${$(got)} earned. The line marks bills covered at ${$(c.billsW)}.</div>${(()=>{const a=sum(S.cal.filter(e=>e.sync&&e.sync.wk==monday()),e=>e.sync.amt);return a?`<div class="mute">Includes ${$(a)} from Month calendar entries marked worked or received.</div>`:''})()}
+return quickCard()+`<div class="big">${$(gap)}</div><div>left of ${$(c.target)} this week (from ${monday()})</div>${bar(got,c.target,c.billsW)}<div class="mute">${$(got)} earned. The line marks bills covered at ${$(c.billsW)}.</div>${(()=>{const a=sum(S.cal.filter(e=>e.sync&&e.sync.wk==monday()),e=>e.sync.amt);return a?`<div class="mute">Includes ${$(a)} from Month calendar entries marked worked or received.</div>`:''})()}
 <div class="box">${gap?`<div class="big">${need.toFixed(1)} h</div>of Uber left at $${S.set.rate}/hr`:`<b>Target hit. You can stop driving.</b><br>${$(over)} over, for extra debt payoff.`}
 <div class="row">${[22,25,26,27,32].map(r=>btn('$'+r,'rate|'+r,r==S.set.rate?'go':'')).join('')}</div>${inp('Custom rate','set.rate',S.set.rate)}</div>
 <div class="${buffer<12?'warn':'mute'}">Rest and buffer: about ${Math.round(buffer)} h${buffer<12?'. Too tight: bank personal time or drive peak hours.':''}</div>
-<h2>Log earnings</h2>${S.jobs.map(j=>`<div class="row">${inp(esc(j.name),'w.earn.'+j.id,w.earn[j.id]??'')}${j.type=='weekly'?btn('Full '+$(j.amt),'full|'+j.id):''}${j.id=='tc'?btn('$600','part'):''}</div>`).join('')}
+<h2>Log earnings</h2>${S.jobs.map(j=>`<div class="row">${inp(esc(j.name),'w.earn.'+j.id,w.earn[j.id]??'')}</div><div class="row"><input class="amt" id="je-${esc(j.id)}" data-enter="jadd|${esc(j.id)}|1" type="number" inputmode="decimal" step="any" min="0" placeholder="Add amount ($)" aria-label="Amount to add to ${esc(j.name)} in dollars">${btn('+ Add',`jadd|${esc(j.id)}|1`,'go')}${btn('−',`jadd|${esc(j.id)}|-1`)}</div>`).join('')}
 <div class="row">${inp('Uber online hours','w.uberHours',w.uberHours)}${inp('Extra debt paid','w.extra',w.extra)}</div>
 <h2>Time this week</h2>${S.time.filter(t=>t.track=='yes').map(t=>`<div class="box">${esc(t.name)}: <b>${w.time[t.id]||0}</b> of ${t.hours} h${bar(w.time[t.id]||0,t.hours)}<div class="row">${btn('+0.5 h',`time|${t.id}|0.5`)}${btn('+1 h',`time|${t.id}|1`,'go')}${btn('−0.5 h',`time|${t.id}|-0.5`)}</div></div>`).join('')}
 <h2>Past weeks</h2>${Object.keys(S.weeks).filter(k=>k!=monday()).sort().reverse().slice(0,8).map(k=>{const p=S.weeks[k];return`<div class="mute">${k}: ${$(sum(Object.values(p.earn),x=>x))} earned, ${$(p.goals)} to goals, ${$(p.extra)} extra debt</div>`}).join('')||'<div class="mute">This is your first week.</div>'}`},
 Month,
 Goals(c){const w=c.goalsW,left=g=>Math.max(0,g.target-g.saved);
-return`<div class="big">${$(sum(S.goals,g=>g.saved))}</div>saved of ${$(c.goals)}
+const gs=sum(S.goals,g=>g.saved),gsp=sum(S.goals,g=>g.spent);
+return`<div class="big">${$(gs)}</div>saved of ${$(c.goals)}${sbar(gs,gsp,c.goals)}${legend('Saved, not spent yet')}
+<div><span class="spent">Spent ${$(gsp)}</span> · Still saved ${$(Math.max(0,gs-gsp))}${gsp>gs?` · <span class="warn">spent is ${$(gsp-gs)} more than saved</span>`:''}</div>
 <div class="box">Suggested split of ${$(w)} a week${[['Sprint',.6],['Rolling',.2],['Future',.2]].map(([b,p])=>{const a=S.goals.filter(g=>g.bucket==b&&left(g));return`<div><b>${b} ${$(w*p)}</b>: ${a.length?esc(b=='Sprint'?a[0].name:a.map(g=>g.name).join(', ')):'all funded, move this money up'}</div>`}).join('')}</div>
-${S.goals.map((g,i)=>{const d=g.date?Math.max(1,Math.ceil((new Date(g.date)-Date.now())/6048e5)):0;return`<div class="box"><b>${esc(g.name)}</b> ${$(g.saved)} of ${$(g.target)}${bar(g.saved,g.target)}${d?`<div class="mute">${$(left(g)/d)} a week or ${$(left(g)/d*52/12)} a month to make ${g.date}</div>`:''}
-${amtRow('ga','gadd',i)}
-<details data-d="${g.id}"><summary>Edit</summary><div class="row">${inp('Name',`goals.${i}.name`,g.name,'text','wide')}${inp('Target',`goals.${i}.target`,g.target)}${inp('Saved',`goals.${i}.saved`,g.saved)}${inp('Target date',`goals.${i}.date`,g.date,'date')}${sel('Type',`goals.${i}.kind`,g.kind,['One-time','Ongoing','Milestone','Seasonal'])}${sel('Bucket',`goals.${i}.bucket`,g.bucket,['Sprint','Rolling','Future'])}</div>${ctl('goals',i)}</details></div>`}).join('')}${btn('Add goal','new|goals','go')}`},
+${S.goals.map((g,i)=>{const d=g.date?Math.max(1,Math.ceil((new Date(g.date)-Date.now())/6048e5)):0,sp=+g.spent||0,sv=+g.saved||0;return`<div class="box"><b>${esc(g.name)}</b> ${$(g.saved)} of ${$(g.target)}${sbar(sv,sp,g.target)}<div class="mute"><span class="spent">Spent ${$(sp)}</span> · Still saved ${$(Math.max(0,sv-sp))} · ${$(left(g))} to target${sp>sv?` · <span class="warn">spent is ${$(sp-sv)} more than saved</span>`:''}</div>${d?`<div class="mute">${$(left(g)/d)} a week or ${$(left(g)/d*52/12)} a month to make ${g.date}</div>`:''}
+<div class="sub">Saved / added</div>${amtRow('ga','gadd',i)}<div class="sub">Spent (e.g. vacation, car maintenance)</div>${spentRow('gs','gspent',i)}
+<details data-d="${g.id}"><summary>Edit</summary><div class="row">${inp('Name',`goals.${i}.name`,g.name,'text','wide')}${inp('Target',`goals.${i}.target`,g.target)}${inp('Saved',`goals.${i}.saved`,g.saved)}${inp('Spent ($)',`goals.${i}.spent`,sp)}${inp('Target date',`goals.${i}.date`,g.date,'date')}${sel('Type',`goals.${i}.kind`,g.kind,['One-time','Ongoing','Milestone','Seasonal'])}${sel('Bucket',`goals.${i}.bucket`,g.bucket,['Sprint','Rolling','Future'])}</div>${ctl('goals',i)}</details></div>`}).join('')}${btn('Add goal','new|goals','go')}`},
 Bills(c){const mo=c.bills/12,paid=sum(S.bills,b=>b.paid),left=Math.max(0,mo-paid);
-return`<div class="big">${$(paid)}</div><div>covered of ${$(mo)} this month (${$(left)} left)</div>${bar(paid,mo)}
+const bsp=sum(S.bills,b=>b.spent);
+return`<div class="big">${$(paid)}</div><div>covered of ${$(mo)} this month (${$(left)} left)</div>${sbar(paid,bsp,mo)}${legend('Covered, not spent yet')}<div><span class="spent">Spent ${$(bsp)}</span> · Covered, not spent yet ${$(Math.max(0,paid-bsp))}${bsp>paid?` · <span class="warn">spent is ${$(bsp-paid)} more than covered</span>`:''}</div>
 <div class="mute">${$(c.bills)} a year, ${$(c.billsW)} per working week · ${['Must-pay','Safety net','Flexible'].map(t=>`${t} ${$(sum(S.bills.filter(b=>b.tier==t),b=>b.monthly))}`).join(', ')}</div>
-${S.bills.map((b,i)=>{const bp=+b.paid||0,bm=+b.monthly||0,bl=Math.max(0,bm-bp);return`<div class="box"><b>${esc(b.name)}</b> ${$(bp)} of ${$(bm)} <span class="mute">· ${esc(b.tier)}</span>${bar(bp,bm)}<div class="mute">${bl?`${$(bl)} left this month`:'Covered for the month'}</div>
-${amtRow('ba','badd',i,bl?btn('Full',`bfull|${i}`):'')}
-<details data-d="${b.id}"><summary>Edit</summary><div class="row">${inp('Bill',`bills.${i}.name`,b.name,'text','wide')}${inp('Monthly',`bills.${i}.monthly`,b.monthly)}${inp('Covered',`bills.${i}.paid`,bp)}${sel('Tier',`bills.${i}.tier`,b.tier,['Must-pay','Safety net','Flexible'])}</div>${ctl('bills',i)}</details></div>`}).join('')}
+${S.bills.map((b,i)=>{const bp=+b.paid||0,bm=+b.monthly||0,bl=Math.max(0,bm-bp);const bs=+b.spent||0;return`<div class="box"><b>${esc(b.name)}</b> ${$(bp)} of ${$(bm)} <span class="mute">· ${esc(b.tier)}</span>${sbar(bp,bs,bm)}<div class="mute"><span class="spent">Spent ${$(bs)}</span> · Covered, not spent yet ${$(Math.max(0,bp-bs))} · ${bl?`${$(bl)} left to cover`:'Covered for the month'}${bs>bp?` · <span class="warn">spent is ${$(bs-bp)} more than covered</span>`:''}</div>
+<div class="sub">Covered / set aside</div>${amtRow('ba','badd',i,bl?btn('Full',`bfull|${i}`):'')}<div class="sub">Spent / paid out</div>${spentRow('bs','bspent',i)}
+<details data-d="${b.id}"><summary>Edit</summary><div class="row">${inp('Bill',`bills.${i}.name`,b.name,'text','wide')}${inp('Monthly',`bills.${i}.monthly`,b.monthly)}${inp('Covered',`bills.${i}.paid`,bp)}${inp('Spent ($)',`bills.${i}.spent`,bs)}${sel('Tier',`bills.${i}.tier`,b.tier,['Must-pay','Safety net','Flexible'])}</div>${ctl('bills',i)}</details></div>`}).join('')}
 <div class="row">${btn('Add bill','new|bills','go')}${btn('Reset month','breset')}</div>`},
 Time(){const used=sum(S.time,t=>t.hours);return`<div class="big">${168-used} h</div>for work and rest after ${used} protected hours
 ${S.time.map((t,i)=>`<div class="box"><div class="row">${inp('Block',`time.${i}.name`,t.name,'text','wide')}${inp('Hours a week',`time.${i}.hours`,t.hours)}${sel('Track weekly',`time.${i}.track`,t.track,['yes','no'])}</div>${ctl('time',i)}</div>`).join('')}${btn('Add time block','new|time','go')}`},
 Setup(c){return`<h2>Jobs and income</h2>${S.jobs.map((j,i)=>`<div class="box"><div class="row">${inp('Name',`jobs.${i}.name`,j.name,'text','wide')}${sel('Pay',`jobs.${i}.type`,j.type,['weekly','hourly'])}${inp('Usual pay ($)',`jobs.${i}.amt`,j.amt)}${inp('Hours a week',`jobs.${i}.hours`,j.hours)}</div>${ctl('jobs',i)}</div>`).join('')}${btn('Add job','new|jobs','go')}
 <h2>Settings</h2><div class="row">${inp('Weeks off a year','set.weeksOff',S.set.weeksOff)}${inp('Tax set-aside %','set.tax',S.set.tax)}</div><div class="mute">${c.weeks} working weeks. Weekly target ${$(c.target)}.</div>
 <div class="row">${btn('Light or dark','theme')}</div>
+${syncCard()}
 <h2>Backup</h2><textarea id="bk" rows="5" aria-label="Backup text" placeholder="Paste a backup here to restore"></textarea><div class="row">${btn('Copy backup','export','go')}${btn('Restore pasted backup','import')}</div>`}};
 function draw(){const open=[...document.querySelectorAll('details[open]')].map(d=>d.dataset.d),f=document.activeElement?.dataset?.k;
 document.documentElement.dataset.theme=S.set.theme;
-m.innerHTML=(canSave?'':'<p class="warn">Saving is unavailable here. Copy a backup before closing.</p>')+(msg?`<p class="warn" role="status">${msg}</p>`:'')+views[tab](calc());
+m.innerHTML=syncTop()+(canSave?'':'<p class="warn">Saving is unavailable here. Copy a backup before closing.</p>')+(msg?`<p class="warn" role="status">${msg}</p>`:'')+views[tab](calc());
 open.forEach(id=>{const d=m.querySelector(`[data-d="${id}"]`);if(d)d.open=true});
 if(f)m.querySelector(`[data-k="${f}"]`)?.focus({preventScroll:true});
 if(mScroll){mScroll=false;document.getElementById('dayed')?.scrollIntoView({block:'start'})}
 n.innerHTML=Object.keys(views).map(t=>`<button data-a="tab|${t}" aria-current="${t==tab}">${t}</button>`).join('')}
 m.addEventListener('change',e=>{const c=e.target.dataset.c;if(c){const d=cDraft||(cDraft=blankDraft());d[c]=e.target.type=='checkbox'?e.target.checked:e.target.value;if(c=='job')draw();return}
 const k=e.target.dataset.k;if(!k)return;const p=k.split('.');let o=p[0]=='w'?wk():S;if(p[0]=='w')p.shift();const last=p.pop();p.forEach(x=>o=o[x]);
-o[last]=e.target.type=='number'?(e.target.value===''?'':+e.target.value):e.target.value;save();setTimeout(draw)});
-m.addEventListener('keydown',e=>{if(e.key!='Enter')return;const a=e.target.dataset?.enter;if(!a)return;e.preventDefault();m.querySelector(`[data-a="${a}"]`)?.click()});
-document.addEventListener('click',e=>{const a=e.target.dataset?.a;if(!a)return;const[act,x,y]=a.split('|'),w=wk(),pending=msg;msg='';
+o[last]=e.target.type=='number'?(e.target.value===''?'':+e.target.value):e.target.value;if(last=='spent')normSpent();touch();save();setTimeout(draw)});
+m.addEventListener('input',e=>{if(e.target.id!='qu')return;quText=e.target.value;const p=document.getElementById('quprev');if(p)p.innerHTML=quPreviewHTML()});
+m.addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.id=='qu'&&!e.shiftKey){e.preventDefault();document.querySelector('[data-a="qapply"]')?.click();return}if(e.key!='Enter')return;const a=e.target.dataset?.enter;if(!a)return;e.preventDefault();m.querySelector(`[data-a="${a}"]`)?.click()});
+document.addEventListener('click',e=>{const a=e.target.dataset?.a;if(!a)return;const[act,x,y]=a.split('|'),pending=msg;msg='';let _w=null;const w=new Proxy({},{get:(o,k)=>( _w||(_w=wk()))[k],set:(o,k,v)=>{( _w||(_w=wk()))[k]=v;return true}});
 if(act=='tab'){tab=x;scrollTo(0,0)}
+if(act=='qapply'){const r=parseQuick(quText);if(!quText.trim()||r.errors.length||!r.items.length){quDone='';msg=r.errors[0]||'Type an update first.'}
+else{quUndo=JSON.stringify(S);applyQuick(r.items);quDone='Applied: '+r.items.map(i=>i.text).join(' · ');quText=''}}
+if(act=='qundo'){if(quUndo){S=JSON.parse(quUndo);normalizeAll();quUndo=null;quDone='Undone. Everything is back to how it was.'}}
+if(act=='qchip'){quText=QU_EXAMPLES[+x]||'';setTimeout(()=>document.getElementById('qu')?.focus())}
+if(act=='syncconnect'){connectSync();return}
+if(act=='syncdisc'){disconnectSync()}
+if(act=='synccopy'){copyText(CFG.gistId,'Gist ID copied.');return}
+
 if(act=='rate')S.set.rate=+x;
 if(act=='full')w.earn[x]=S.jobs.find(j=>j.id==x).amt;
-if(act=='part')w.earn.tc=600;
+if(act=='jadd'){const el=document.getElementById('je-'+x),v=parseFloat(el?.value);if(!v||v<=0){el?.focus();return}const cur=+w.earn[x]||0;w.earn[x]=round2(y>0?cur+v:Math.max(0,cur-v))}
 if(act=='time')w.time[x]=Math.max(0,(w.time[x]||0)+ +y);
 if(act=='gadd'){const el=document.getElementById('ga-'+x),v=parseFloat(el?.value);if(!v||v<=0){el?.focus();return}const g=S.goals[x],n=y>0?v:-Math.min(+g.saved||0,v);g.saved=round2((+g.saved||0)+n);w.goals=round2((+w.goals||0)+n)}
 if(act=='badd'){const el=document.getElementById('ba-'+x),v=parseFloat(el?.value);if(!v||v<=0){el?.focus();return}const b=S.bills[x],n=y>0?v:-Math.min(+b.paid||0,v);b.paid=round2((+b.paid||0)+n)}
+if(act=='gspent'||act=='bspent'){const el=document.getElementById((act=='gspent'?'gs-':'bs-')+x),v=parseFloat(el?.value);if(!v||v<=0){el?.focus();return}const o=(act=='gspent'?S.goals:S.bills)[x];o.spent=round2(y>0?(+o.spent||0)+v:Math.max(0,(+o.spent||0)-v))}
 if(act=='bfull'){const b=S.bills[x];b.paid=+b.monthly||0}
-if(act=='breset'){if(pending=='Tap Reset month again to confirm')S.bills.forEach(b=>b.paid=0);else msg='Tap Reset month again to confirm'}
+if(act=='breset'){if(pending=='Tap Reset month again to confirm')S.bills.forEach(b=>{b.paid=0;b.spent=0});else msg='Tap Reset month again to confirm'}
 if(act=='up'||act=='down'){const l=S[x],i=+y,j=i+(act=='up'?-1:1);if(l[j])[l[i],l[j]]=[l[j],l[i]]}
 if(act=='del'){if(pending=='Tap Delete again to confirm: '+a)S[x].splice(+y,1);else msg='Tap Delete again to confirm: '+a}
-if(act=='new')S[x].push({id:uid(),...{goals:{name:'New goal',target:500,saved:0,date:'',kind:'Ongoing',bucket:'Rolling'},bills:{name:'New bill',monthly:0,paid:0,tier:'Flexible'},time:{name:'New habit',hours:3,track:'yes'},jobs:{name:'New job',type:'weekly',amt:0,hours:0}}[x]});
+if(act=='new')S[x].push({id:uid(),...{goals:{name:'New goal',target:500,saved:0,spent:0,date:'',kind:'Ongoing',bucket:'Rolling'},bills:{name:'New bill',monthly:0,paid:0,spent:0,tier:'Flexible'},time:{name:'New habit',hours:3,track:'yes'},jobs:{name:'New job',type:'weekly',amt:0,hours:0}}[x]});
 if(act=='theme')S.set.theme=(S.set.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))=='dark'?'light':'dark';
 if(act=='export'){const t=JSON.stringify(S),b=document.getElementById('bk');b.value=t;b.select();const done=s=>e.target.textContent=s;try{navigator.clipboard.writeText(t).then(()=>done('Copied'),()=>done('Select and copy the text'))}catch(_){done('Select and copy the text')}return}
-if(act=='import'){try{const d=JSON.parse(document.getElementById('bk').value);if(!d.set||!['jobs','bills','goals','time'].every(k=>Array.isArray(d[k]))||!d.weeks)throw 0;d.bills.forEach(b=>{if(b.paid==null)b.paid=0});S=d;normCal();canSave=true;msg='Backup restored.'}catch(_){msg='That text is not a complete backup. Paste the whole thing.'}}
+if(act=='import'){try{const d=JSON.parse(document.getElementById('bk').value);if(!d.set||!['jobs','bills','goals','time'].every(k=>Array.isArray(d[k]))||!d.weeks)throw 0;d.bills.forEach(b=>{if(b.paid==null)b.paid=0});S=d;normalizeAll();canSave=true;touch();msg='Backup restored.'}catch(_){msg='That text is not a complete backup. Paste the whole thing.'}}
 if(act=='cprev')shiftMonth(-1);
 if(act=='cnext')shiftMonth(1);
 if(act=='ctoday'){mMonth=ymOf(todayISO());mSel=todayISO();mEdit=null;cDraft=null}
@@ -228,8 +389,9 @@ if(act=='ccancel'){mEdit=null;cDraft=null}
 if(act=='ctog'){const ed=findCal(x);if(ed){if(ed.kind=='work')ed.status=ed.status=='worked'?'planned':'worked';else ed.status=ed.status=='received'?'projected':'received';resync()}}
 if(act=='cdel'){if(pending=='Tap Delete again to confirm: '+a){unsyncAll();const ed=findCal(x);if(ed){if(ed.kind=='work'){const lp=linkedPay(ed);if(lp)S.cal=S.cal.filter(z=>z!==lp)}const lw=linkedWork(ed);if(lw)lw.payId='';S.cal=S.cal.filter(z=>z!==ed)}if(mEdit==x)mEdit=null;cDraft=null;resync()}else msg='Tap Delete again to confirm: '+a}
 if(msg.startsWith('Tap Delete')||msg.startsWith('Tap Reset')){const at=scrollY;save();draw();const t=m.querySelector(`[data-a="${a}"]`);if(t){t.textContent=act=='breset'?'Confirm reset':'Confirm delete';t.classList.add('go')}m.querySelector('[role=status]')?.remove();scrollTo(0,at);return}
-save();draw()});
+if(!['tab','cedit','ccancel','cform','cprev','cnext','ctoday','cday','syncdisc','qchip'].includes(act))touch();save();draw()});
 if(!S.jobs.length&&!S.bills.length){tab='Setup';msg='Paste your backup text in the box at the bottom, then tap Restore.'}
 draw();
+if(syncOn())pullNow();document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'&&syncOn())pullNow()})
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
